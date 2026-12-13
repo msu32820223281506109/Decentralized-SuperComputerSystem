@@ -1,62 +1,51 @@
 # Distributed Compute
 
-The Spring Boot API coordinates Mandelbrot rendering across browser workers. Each browser computes image tiles, and the React dashboard assembles the completed tiles into one image. The coordinator leases work, records completed tiles, and reassigns expired leases.
+The Spring Boot API distributes CSV analysis across workers. Upload files as a dataset, choose an operation and columns, and let workers process batches. Spring Boot stores the parsed rows, reassigns expired work, and combines the results.
 
-## Run locally
+## Run the CSV API against MySQL
 
-Build the dashboard with Node.js 20.19+ or 22.12+, then start the application with JDK 17 or newer. The Maven Wrapper downloads Maven on its first run. Local jobs and results are stored in an embedded H2 database under `.data/`.
+Create the `santogeanalysis` database and a `santoge_app` account with access to it. Start the backend from the repository root in PowerShell with JDK 17 or newer.
 
 ```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run build
+$env:JDBC_DATABASE_URL = 'jdbc:mysql://127.0.0.1:3306/santogeanalysis'
+$env:DATABASE_USER = 'santoge_app'
+$env:DATABASE_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'MySQL app password' -AsSecureString)).Password
+$env:ANALYSIS_OWNER_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'New analysis API password' -AsSecureString)).Password
 .\mvnw.cmd spring-boot:run
 ```
 
-Open [the dashboard](http://localhost:8080). On macOS or Linux use `npm` and `sh ./mvnw spring-boot:run`.
+Spring Boot creates the tables from `analysis-schema.sql`. Set `ANALYSIS_OWNER_USERNAME` to override the default owner username `owner`. The same API can run with local H2 when the JDBC environment variables are absent.
 
-1. Create a render and open its job link in another tab. For two physical devices on the same network, open the app using the host computer's network address before sharing the link.
-2. Give each worker a distinct name and click **Join as worker**. Keep **Slow demo** on to see tiles arrive individually.
-3. Disconnect one worker while it is rendering. After the lease expires, check that **Reassigned tiles** increases and the other worker finishes the image.
+Tokens expire after 30 minutes, and worker invites expire after five minutes or one redemption. Set `ANALYSIS_JWT_SECRET` to a Base64-encoded random key of at least 32 bytes when you need tokens to survive an application restart. Without a configured key, the app generates one at startup.
 
-Turn off **Slow demo** when measuring performance. Render time runs from the first claim to the last accepted tile.
+## Try CSV analysis in Swagger
 
-## Swagger
+Open [Swagger UI](http://localhost:8080/swagger-ui.html). The routes below start with `/api/v1/analysis`.
+For extra time to copy IDs during this walkthrough, set `ANALYSIS_LEASE_SECONDS` to `120` before starting Spring Boot.
 
-For manual API testing, restart with a longer lease so you have time to copy the job and lease IDs.
+1. Send `POST /auth/login` with username `owner` and the analysis API password. Paste the returned `accessToken` into the `analysisBearer` entry under **Authorize**.
+2. Use `POST /datasets` to upload two CSV files. Both files can have the header `product,amount`, with `Desk,10.00` in the first file and `Desk,20.50` in the second. Copy the returned `id`.
+3. Send `POST /jobs` with that `datasetId`, `operation` set to `SUM`, `valueColumn` set to `amount`, `groupBy` set to `product`, and `schedulingMode` set to `ADAPTIVE`.
+4. Send `POST /jobs/{jobId}/invites` twice with the owner token. Exchange each invite `code` at `POST /worker-sessions` and supply a distinct worker `name`.
+5. Authorize using the first worker token. Send `POST /jobs/{jobId}/claims` and copy its `leaseId` and `batchId`. Submit the partial at `PUT /jobs/{jobId}/batches/{batchId}/result`. Repeat with the second worker token.
+6. Restore the owner token. Check `GET /jobs/{jobId}` and fetch `GET /jobs/{jobId}/results`. The report should show `30.5` for `Desk` and two processed rows.
 
-```powershell
-$env:COMPUTE_LEASE_MILLIS = '120000'
-.\mvnw.cmd spring-boot:run
-```
-
-Without the override, the lease is 15 seconds. On macOS or Linux use `COMPUTE_LEASE_MILLIS=120000 sh ./mvnw spring-boot:run`.
-
-- [Swagger UI](http://localhost:8080/swagger-ui.html)
-- [OpenAPI JSON](http://localhost:8080/v3/api-docs)
-
-## Try the API in Swagger
-
-1. Under **Jobs**, send `POST /api/v1/jobs` with `{"width":2,"height":2,"maxIterations":10,"schedulingMode":"FIXED"}`. Copy the job `id`.
-2. Under **Workers**, send `POST /api/v1/workers` with `{"name":"Laptop"}`. Copy the `token` into Swagger's **Authorize** dialog.
-3. Send `POST /api/v1/workers/jobs/{jobId}/claims` with that job ID. Copy the `leaseId`. The sample job has one tile at index `0`.
-4. Send `POST /api/v1/workers/jobs/{jobId}/tiles/{tileIndex}/result` with index `0` and the JSON below, replacing the sample UUID with your lease ID. The server returns `204`.
-5. Read `GET /api/v1/jobs/{jobId}` to see `COMPLETED`, then fetch `GET /api/v1/jobs/{jobId}/tiles` to retrieve the tile. Pass `nextAfter` as `after` in later requests to read new results.
+For the first worker, use the following request body with its actual lease ID. The second worker sends `20.50` as the sum under its own lease.
 
 ```json
 {
   "leaseId": "00000000-0000-0000-0000-000000000000",
   "elapsedMillis": 50,
-  "iterations": "AwAKAAMACgA="
+  "groups": [{ "group": "Desk", "rowCount": 1, "numericCount": 1, "sum": "10.00" }]
 }
 ```
 
-## Worker contract
+### CSV and worker contract
 
-The `render` object provides the full image dimensions, viewport, and iteration limit. A tile specifies its position and dimensions in image pixels. Sample each pixel at its center, with the imaginary coordinate increasing from `minImaginary` at the top toward `maxImaginary` at the bottom. Start with `z = 0` and count updates of `z = z² + c` until `|z|² > 4` or the iteration limit is reached. Encode the counts as unsigned 16-bit little-endian values, in row-major order, then Base64-encode the bytes in `iterations`. Send the tile's compute duration as `elapsedMillis`, rounded up to at least one millisecond.
-
-- `FIXED` claims up to four tiles. `ADAPTIVE` starts with one tile and uses the worker's reported durations to target about 300 ms per batch, up to eight tiles.
-- An unexpired claim can be requested again with the same worker token. It returns the outstanding tiles and the original expiry time. A later claim can pick up expired work. An identical result submission is safe to retry.
-- The server checks payload length and all iteration ranges. It recomputes each pixel for tiles with up to eight pixels and samples larger tiles. A separate full-image reference is needed for benchmark validation.
+- Upload up to five UTF-8 CSV files totaling 10 MiB and 100,000 rows. Files must share column names and may put the columns in a different order. Upload failure rolls back the dataset.
+- `COUNT` counts all rows. `SUM` and `AVERAGE` use a selected value column. Each can optionally group by another column. The worker reports the count and decimal sum of valid numeric cells. The server calculates averages from the combined sum and numeric count.
+- Each claim returns up to 200 selected rows per batch. For ungrouped jobs, send one partial with `group` set to `null`. For `COUNT`, send `numericCount` as `0` and `sum` as `"0"`.
+- Uploads, job creation, owner requests, invite exchanges, and worker requests have separate rate limits per minute. A throttled request returns `429` and a `Retry-After` header. The `ANALYSIS_RATE_*` settings in `application.properties` allow tuning.
 
 ## Verify
 
@@ -64,4 +53,4 @@ The `render` object provides the full image dimensions, viewport, and iteration 
 .\mvnw.cmd test
 ```
 
-The integration tests start the API on a random port and exercise Swagger, job completion, duplicate submissions, concurrent claims, expired leases and adaptive batch sizing. A MySQL-compatible deployment can supply `JDBC_DATABASE_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`. The local tests use H2.
+The integration tests start the API on a random port with H2. They cover Swagger, Bearer expiry, rate limiting, CSV parsing, grouped results, and worker recovery.
