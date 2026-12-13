@@ -100,6 +100,12 @@ class AnalysisRepository {
                 .param("id", id).param("owner", owner).query(JOB).optional();
     }
 
+    List<Job> ownerJobs(String owner, int limit) {
+        return queries.sql("""
+                SELECT * FROM analysis_jobs WHERE owner_id = :owner ORDER BY created_at DESC, id LIMIT :limit
+                """).param("owner", owner).param("limit", limit).query(JOB).list();
+    }
+
     Optional<Job> lockJob(String id) {
         return queries.sql("SELECT * FROM analysis_jobs WHERE id = :id FOR UPDATE")
                 .param("id", id).query(JOB).optional();
@@ -118,8 +124,12 @@ class AnalysisRepository {
     }
 
     void createWorker(String code, String jobId, String workerId, String name, long now) {
-        jdbc.update("INSERT INTO analysis_workers (id, job_id, name) VALUES (?, ?, ?)", workerId, jobId, name);
+        insertWorker(jobId, workerId, name);
         jdbc.update("UPDATE analysis_worker_invites SET used_at = ? WHERE code = ?", now, code);
+    }
+
+    void insertWorker(String jobId, String workerId, String name) {
+        jdbc.update("INSERT INTO analysis_workers (id, job_id, name) VALUES (?, ?, ?)", workerId, jobId, name);
     }
 
     List<WorkerProgress> workers(String jobId) {

@@ -56,6 +56,10 @@ public final class AnalysisApi {
     public record WorkerProgress(UUID id, String name, int completedBatches, int processedRows) {
     }
 
+    public record JobSummary(UUID id, UUID datasetId, Operation operation, JobStatus status, int totalRows,
+                             int processedRows, int totalBatches, int completedBatches, Instant createdAt) {
+    }
+
     public record JobResponse(UUID id, UUID datasetId, Operation operation, SchedulingMode schedulingMode,
                               String valueColumn, String groupBy, JobStatus status,
                               int totalRows, int processedRows, int totalBatches,
@@ -73,6 +77,22 @@ public final class AnalysisApi {
                                         String tokenType, Instant expiresAt) {
     }
 
+    public record PoolInviteResponse(UUID code, Instant expiresAt) {
+    }
+
+    public record PoolEnrollmentResponse(UUID workerId, String renewalKey, String accessToken,
+                                          String tokenType, Instant expiresAt) {
+    }
+
+    public record PoolRenewalRequest(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String renewalKey) {
+    }
+
+    public record PoolWorkerStatus(UUID id, String name, Instant lastSeenAt, boolean online) {
+    }
+
+    public record PoolStatus(long onlineWorkers, List<PoolWorkerStatus> workers) {
+    }
+
     public record AnalysisRow(String group, String value) {
     }
 
@@ -81,6 +101,9 @@ public final class AnalysisApi {
 
     public record ClaimResponse(ClaimStatus status, UUID leaseId, Instant expiresAt,
                                 Operation operation, List<WorkBatch> batches) {
+    }
+
+    public record PoolClaimResponse(UUID jobId, ClaimResponse claim) {
     }
 
     public record GroupPartial(

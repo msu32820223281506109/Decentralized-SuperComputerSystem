@@ -40,6 +40,10 @@ class AnalysisSecurity {
     static final String ISSUER = "urn:santoge:analysis";
     static final String LOGIN_PATH = API + "/auth/login";
     static final String JOIN_PATH = API + "/worker-sessions";
+    static final String POOL_PATH = API + "/worker-pool";
+    static final String POOL_ENROLL_PATH = POOL_PATH + "/enroll";
+    static final String POOL_RENEW_PATH = POOL_PATH + "/sessions";
+    static final String POOL_WORKER_SCOPE = "pool_worker";
 
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, Clock clock,
@@ -54,10 +58,13 @@ class AnalysisSecurity {
                 .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, LOGIN_PATH, JOIN_PATH).permitAll()
+                        .requestMatchers(HttpMethod.POST, LOGIN_PATH, JOIN_PATH, POOL_ENROLL_PATH, POOL_RENEW_PATH)
+                        .permitAll()
                         .requestMatchers(HttpMethod.POST, API + "/jobs/{jobId}/claims").hasAuthority("SCOPE_worker")
+                        .requestMatchers(HttpMethod.POST, POOL_PATH + "/claims")
+                        .hasAuthority("SCOPE_" + POOL_WORKER_SCOPE)
                         .requestMatchers(HttpMethod.PUT, API + "/jobs/{jobId}/batches/{batchId}/result")
-                        .hasAuthority("SCOPE_worker")
+                        .hasAnyAuthority("SCOPE_worker", "SCOPE_" + POOL_WORKER_SCOPE)
                         .anyRequest().hasAuthority("SCOPE_owner"))
                 .oauth2ResourceServer(resource -> resource.jwt(Customizer.withDefaults()))
                 .addFilterAfter(new AnalysisRateLimit(clock, loginLimit, inviteLimit, uploadLimit, jobLimit,

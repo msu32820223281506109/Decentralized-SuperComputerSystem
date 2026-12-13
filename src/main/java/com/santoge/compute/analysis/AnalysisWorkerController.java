@@ -33,9 +33,11 @@ import org.springframework.web.server.ResponseStatusException;
 class AnalysisWorkerController {
 
     private final AnalysisService analysis;
+    private final WorkerPoolService pool;
 
-    AnalysisWorkerController(AnalysisService analysis) {
+    AnalysisWorkerController(AnalysisService analysis, WorkerPoolService pool) {
         this.analysis = analysis;
+        this.pool = pool;
     }
 
     @PostMapping("/claims")
@@ -57,7 +59,11 @@ class AnalysisWorkerController {
     void submit(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                 @PathVariable UUID jobId, @PathVariable @Min(0) int batchId,
                 @Valid @RequestBody SubmitResultRequest request) {
-        analysis.submit(jobId, batchId, worker(jwt, jobId), request);
+        if (AnalysisSecurity.POOL_WORKER_SCOPE.equals(jwt.getClaimAsString("scope"))) {
+            pool.submit(jwt.getClaimAsString("owner_id"), jwt.getSubject(), jobId, batchId, request);
+        } else {
+            analysis.submit(jobId, batchId, worker(jwt, jobId), request);
+        }
     }
 
     private static String worker(Jwt jwt, UUID jobId) {

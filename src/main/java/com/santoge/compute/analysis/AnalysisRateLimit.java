@@ -75,14 +75,16 @@ final class AnalysisRateLimit extends OncePerRequestFilter {
         if (post && AnalysisSecurity.LOGIN_PATH.equals(path)) {
             return new Bucket(new Key("login", request.getRemoteAddr()), loginLimit);
         }
-        if (post && AnalysisSecurity.JOIN_PATH.equals(path)) {
+        if (post && (AnalysisSecurity.JOIN_PATH.equals(path) || AnalysisSecurity.POOL_ENROLL_PATH.equals(path)
+                || AnalysisSecurity.POOL_RENEW_PATH.equals(path))) {
             return new Bucket(new Key("join", request.getRemoteAddr()), inviteLimit);
         }
         if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt)) {
             return null;
         }
         String subject = jwt.getToken().getSubject();
-        if ("worker".equals(jwt.getToken().getClaimAsString("scope"))) {
+        String scope = jwt.getToken().getClaimAsString("scope");
+        if ("worker".equals(scope) || AnalysisSecurity.POOL_WORKER_SCOPE.equals(scope)) {
             return new Bucket(new Key("worker", subject), workerLimit);
         }
         if (post && (AnalysisSecurity.API + "/datasets").equals(path)) {

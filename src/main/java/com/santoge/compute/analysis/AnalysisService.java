@@ -24,6 +24,7 @@ import com.santoge.compute.analysis.AnalysisApi.GroupPartial;
 import com.santoge.compute.analysis.AnalysisApi.InviteResponse;
 import com.santoge.compute.analysis.AnalysisApi.JobResponse;
 import com.santoge.compute.analysis.AnalysisApi.JobStatus;
+import com.santoge.compute.analysis.AnalysisApi.JobSummary;
 import com.santoge.compute.analysis.AnalysisApi.Operation;
 import com.santoge.compute.analysis.AnalysisApi.ResultGroup;
 import com.santoge.compute.analysis.AnalysisApi.SchedulingMode;
@@ -96,16 +97,25 @@ class AnalysisService {
 
     JobResponse job(String owner, UUID jobId) {
         Job job = ownerJob(owner, jobId);
-        JobStatus status = JobStatus.QUEUED;
-        if (job.finishedAt() != null) {
-            status = JobStatus.COMPLETED;
-        } else if (job.startedAt() != null) {
-            status = JobStatus.RUNNING;
-        }
         return new JobResponse(jobId, UUID.fromString(job.datasetId()), job.operation(), job.mode(),
-                job.valueColumn(), job.groupBy(), status, job.rowCount(), job.processedRows(), job.batchCount(),
+                job.valueColumn(), job.groupBy(), status(job), job.rowCount(), job.processedRows(), job.batchCount(),
                 job.completedBatches(), job.reassignments(), instant(job.createdAt()), instant(job.startedAt()),
                 instant(job.finishedAt()), repository.workers(job.id()));
+    }
+
+    List<JobSummary> jobs(String owner, int limit) {
+        return repository.ownerJobs(owner, limit).stream()
+                .map(job -> new JobSummary(UUID.fromString(job.id()), UUID.fromString(job.datasetId()), job.operation(),
+                        status(job), job.rowCount(), job.processedRows(), job.batchCount(), job.completedBatches(),
+                        instant(job.createdAt())))
+                .toList();
+    }
+
+    private static JobStatus status(Job job) {
+        if (job.finishedAt() != null) {
+            return JobStatus.COMPLETED;
+        }
+        return job.startedAt() == null ? JobStatus.QUEUED : JobStatus.RUNNING;
     }
 
     InviteResponse invite(String owner, UUID jobId) {
@@ -136,7 +146,10 @@ class AnalysisService {
 
     @Transactional
     public ClaimResponse claim(UUID jobId, String worker) {
-        Job job = lockJob(jobId);
+        return claimLockedJob(lockJob(jobId), worker);
+    }
+
+    ClaimResponse claimLockedJob(Job job, String worker) {
         if (job.finishedAt() != null) {
             return new ClaimResponse(ClaimStatus.COMPLETED, null, null, job.operation(), List.of());
         }

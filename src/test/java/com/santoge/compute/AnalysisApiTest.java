@@ -33,7 +33,8 @@ import tools.jackson.databind.ObjectMapper;
         "analysis.owner.password=analysis-test-owner",
         "analysis.jwt.minutes=30",
         "analysis.rate.login=5",
-        "analysis.lease-seconds=15"
+        "analysis.lease-seconds=15",
+        "analysis.pool.online-seconds=45"
 })
 class AnalysisApiTest {
 
@@ -41,6 +42,7 @@ class AnalysisApiTest {
     private static final String LOGIN = API + "/auth/login";
     private static final String DATASETS = API + "/datasets";
     private static final String JOBS = API + "/jobs";
+    private static final String POOL = API + "/worker-pool";
     private final HttpClient http = HttpClient.newHttpClient();
 
     @LocalServerPort
@@ -57,6 +59,10 @@ class AnalysisApiTest {
     @BeforeEach
     void login() throws Exception {
         clock.advance(Duration.ofMinutes(1));
+        signInOwner();
+    }
+
+    private void signInOwner() throws Exception {
         owner = expect(send("POST", LOGIN, null,
                 Map.of("username", "owner", "password", "analysis-test-owner")), 200).path("accessToken").asString();
     }
@@ -152,6 +158,96 @@ class AnalysisApiTest {
         int before = expect(send("GET", DATASETS, owner, null), 200).size();
         expect(upload("amount\n10\n", "product\nLaptop\n"), 400);
         assertThat(expect(send("GET", DATASETS, owner, null), 200).size()).isEqualTo(before);
+    }
+
+    @Test
+    void enrolledWorkersShareWorkAndPickUpNewJobsWithTheSameTokens() throws Exception {
+        JsonNode laptop = enroll("Pool laptop");
+        JsonNode phone = enroll("Pool phone");
+        String laptopToken = laptop.path("accessToken").asString();
+        String phoneToken = phone.path("accessToken").asString();
+        assertThat(poolClaim(laptopToken).path("claim").path("status").asString()).isEqualTo("WAITING");
+        expect(send("GET", POOL, laptopToken, null), 403);
+        expect(send("POST", POOL + "/claims", owner, null), 403);
+
+        JsonNode dataset = expect(upload("amount\n10\n", "amount\n20.50\n"), 201);
+        String sumJob = job(dataset, "SUM", "amount", null);
+        var firstRequest = http.sendAsync(request(POOL + "/claims", laptopToken).POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+        var secondRequest = http.sendAsync(request(POOL + "/claims", phoneToken).POST(HttpRequest.BodyPublishers.noBody())
+                .build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode first = expect(firstRequest.get(), 200);
+        JsonNode second = expect(secondRequest.get(), 200);
+        assertThat(JOBS + "/" + first.path("jobId").asString()).isEqualTo(sumJob);
+        assertThat(JOBS + "/" + second.path("jobId").asString()).isEqualTo(sumJob);
+        assertThat(first.path("claim").path("batches").get(0).path("batchId").asInt())
+                .isNotEqualTo(second.path("claim").path("batches").get(0).path("batchId").asInt());
+        assertThat(poolClaim(laptopToken)).isEqualTo(first);
+        finishSingleRowSum(sumJob, laptopToken, first.path("claim"));
+        finishSingleRowSum(sumJob, phoneToken, second.path("claim"));
+        assertThat(expect(send("GET", sumJob + "/results", owner, null), 200).path("groups").get(0).path("value").asString())
+                .isEqualTo("30.5");
+
+        String countJob = job(dataset, "COUNT", null, null);
+        JsonNode countClaim = poolClaim(laptopToken);
+        assertThat(JOBS + "/" + countClaim.path("jobId").asString()).isEqualTo(countJob);
+        expect(send("PUT", countJob + "/batches/0/result", phoneToken,
+                Map.of("leaseId", countClaim.path("claim").path("leaseId").asString(), "elapsedMillis", 50,
+                        "groups", List.of(group(null, 1, 0, "0")))), 403);
+        submit(countJob, laptopToken, countClaim.path("claim"), List.of(group(null, 1, 0, "0")), 204);
+        submit(countJob, laptopToken, poolClaim(laptopToken).path("claim"), List.of(group(null, 1, 0, "0")), 204);
+        assertThat(expect(send("GET", countJob + "/results", owner, null), 200).path("groups").get(0).path("value").asString())
+                .isEqualTo("2");
+    }
+
+    @Test
+    void poolReassignsExpiredWorkAndReportsDevicesComingAndGoing() throws Exception {
+        JsonNode disconnected = enroll("Disconnecting device");
+        JsonNode remaining = enroll("Remaining device");
+        String disconnectedToken = disconnected.path("accessToken").asString();
+        String remainingToken = remaining.path("accessToken").asString();
+        String job = job(expect(upload("amount\n10\n"), 201), "SUM", "amount", null);
+        JsonNode oldClaim = poolClaim(disconnectedToken).path("claim");
+        assertThat(poolClaim(remainingToken).path("claim").path("status").asString()).isEqualTo("WAITING");
+
+        clock.advance(Duration.ofSeconds(15));
+        assertThat(poolClaim(remainingToken).path("claim").path("leaseId")).isNotEqualTo(oldClaim.path("leaseId"));
+        submit(job, disconnectedToken, oldClaim, List.of(group(null, 1, 1, "10")), 409);
+        finishSingleRowSum(job, remainingToken, poolClaim(remainingToken).path("claim"));
+        assertThat(expect(send("GET", job, owner, null), 200).path("reassignments").asInt()).isEqualTo(1);
+        assertThat(expect(send("GET", POOL, owner, null), 200).path("onlineWorkers").asInt()).isEqualTo(2);
+
+        clock.advance(Duration.ofMinutes(30));
+        expect(send("POST", POOL + "/claims", remainingToken, null), 401);
+        signInOwner();
+        assertThat(expect(send("GET", POOL, owner, null), 200).path("onlineWorkers").asInt()).isZero();
+        var renewal = Map.of("renewalKey", remaining.path("renewalKey").asString());
+        String renewedToken = expect(send("POST", POOL + "/sessions", null, renewal), 200).path("accessToken").asString();
+        assertThat(poolClaim(renewedToken).path("claim").path("status").asString()).isEqualTo("WAITING");
+        JsonNode status = expect(send("GET", POOL, owner, null), 200);
+        assertThat(status.path("onlineWorkers").asInt()).isEqualTo(1);
+        assertThat(status.toString()).doesNotContain(remaining.path("renewalKey").asString());
+
+        expect(send("DELETE", POOL + "/workers/" + remaining.path("workerId").asString(), owner, null), 204);
+        expect(send("POST", POOL + "/sessions", null, renewal), 401);
+        expect(send("POST", POOL + "/claims", renewedToken, null), 403);
+    }
+
+    private JsonNode enroll(String name) throws Exception {
+        String code = expect(send("POST", POOL + "/invites", owner, null), 201).path("code").asString();
+        var request = Map.of("code", code, "name", name);
+        JsonNode response = expect(send("POST", POOL + "/enroll", null, request), 201);
+        expect(send("POST", POOL + "/enroll", null, request), 401);
+        return response;
+    }
+
+    private JsonNode poolClaim(String token) throws Exception {
+        return expect(send("POST", POOL + "/claims", token, null), 200);
+    }
+
+    private void finishSingleRowSum(String job, String token, JsonNode claim) throws Exception {
+        String amount = claim.path("batches").get(0).path("rows").get(0).path("value").asString();
+        submit(job, token, claim, List.of(group(null, 1, 1, amount)), 204);
     }
 
     private String job(JsonNode dataset, String operation, String valueColumn, String groupBy) throws Exception {

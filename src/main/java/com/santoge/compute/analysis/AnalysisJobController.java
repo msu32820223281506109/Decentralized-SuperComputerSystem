@@ -1,18 +1,22 @@
 package com.santoge.compute.analysis;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 import com.santoge.compute.analysis.AnalysisApi.AnalysisResults;
 import com.santoge.compute.analysis.AnalysisApi.CreateJobRequest;
 import com.santoge.compute.analysis.AnalysisApi.InviteResponse;
 import com.santoge.compute.analysis.AnalysisApi.JobResponse;
+import com.santoge.compute.analysis.AnalysisApi.JobSummary;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,6 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,6 +43,14 @@ class AnalysisJobController {
 
     AnalysisJobController(AnalysisService analysis) {
         this.analysis = analysis;
+    }
+
+    @GetMapping
+    @Operation(summary = "List recent analysis jobs and their progress")
+    @ApiResponse(responseCode = "200", description = "Jobs owned by the signed-in user", useReturnTypeSchema = true)
+    List<JobSummary> jobs(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+                          @RequestParam(defaultValue = "20") @Min(1) @Max(50) int limit) {
+        return analysis.jobs(jwt.getSubject(), limit);
     }
 
     @PostMapping

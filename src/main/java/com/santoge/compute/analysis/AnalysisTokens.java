@@ -3,6 +3,7 @@ package com.santoge.compute.analysis;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import com.santoge.compute.analysis.AnalysisApi.LoginRequest;
@@ -50,21 +51,22 @@ class AnalysisTokens {
         if (!ownerConfigured || !correctPassword || !owner.equals(request.username())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password.");
         }
-        return issue(owner, "owner", null);
+        return issue(owner, "owner", Map.of());
     }
 
     TokenResponse worker(UUID workerId, UUID jobId) {
-        return issue(workerId.toString(), "worker", jobId);
+        return issue(workerId.toString(), "worker", Map.of("job_id", jobId.toString()));
     }
 
-    private TokenResponse issue(String subject, String scope, UUID jobId) {
+    TokenResponse poolWorker(String workerId, String ownerId) {
+        return issue(workerId, AnalysisSecurity.POOL_WORKER_SCOPE, Map.of("owner_id", ownerId));
+    }
+
+    private TokenResponse issue(String subject, String scope, Map<String, Object> attributes) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(tokenLifetime).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder().issuer(AnalysisSecurity.ISSUER).subject(subject)
-                .issuedAt(now).expiresAt(expiresAt).claim("scope", scope);
-        if (jobId != null) {
-            claims.claim("job_id", jobId.toString());
-        }
+                .issuedAt(now).expiresAt(expiresAt).claim("scope", scope).claims(values -> values.putAll(attributes));
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
         return new TokenResponse(token, "Bearer", expiresAt);

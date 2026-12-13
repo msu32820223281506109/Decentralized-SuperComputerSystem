@@ -67,3 +67,29 @@ CREATE TABLE IF NOT EXISTS analysis_batches (
     FOREIGN KEY (job_id) REFERENCES analysis_jobs(id),
     FOREIGN KEY (worker_id) REFERENCES analysis_workers(id)
 );
+
+CREATE TABLE IF NOT EXISTS analysis_pool_invites (
+    code VARCHAR(36) PRIMARY KEY,
+    owner_id VARCHAR(128) NOT NULL,
+    expires_at BIGINT NOT NULL,
+    used_at BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS analysis_pool_workers (
+    id VARCHAR(36) PRIMARY KEY,
+    owner_id VARCHAR(128) NOT NULL,
+    name VARCHAR(60) NOT NULL,
+    renewal_hash CHAR(64) NOT NULL UNIQUE,
+    last_seen_at BIGINT NOT NULL,
+    disabled_at BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS analysis_pool_job_workers (
+    pool_worker_id VARCHAR(36) NOT NULL,
+    job_id VARCHAR(36) NOT NULL,
+    job_worker_id VARCHAR(36) NOT NULL UNIQUE,
+    PRIMARY KEY (pool_worker_id, job_id),
+    FOREIGN KEY (pool_worker_id) REFERENCES analysis_pool_workers(id),
+    FOREIGN KEY (job_id) REFERENCES analysis_jobs(id),
+    FOREIGN KEY (job_worker_id) REFERENCES analysis_workers(id)
+);
