@@ -1,0 +1,10 @@
+/target/
+/.data/
+/.maven-cache/
+.env
+.env.*
+!.env.example
+/.vscode/
+.idea/
+/frontend/dist/
+/frontend/node_modules/
