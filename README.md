@@ -35,7 +35,7 @@ npm.cmd run dev
 
 Open [Workmesh](http://localhost:5173/). Sign in with the analysis owner account. Choose **New analysis** to upload up to five matching CSVs, or reuse an existing dataset. Select Count, Sum, or Average, then start the job. Open **Worker pool** to create a one-time invite for each device. A device automatically claims batches while its worker console is open. Open a job from **Job history** to see its progress, per-device contributions, and combined results.
 
-To try with two devices on the same network, start Vite with `npm.cmd run dev -- --host 0.0.0.0`. On the owner device, open the **Network** address printed by Vite before generating invites so the links use an address the other devices can reach. For a quick test on one computer, open each invite in a separate browser profile so each worker gets its own enrollment.
+To try with two devices on the same network, open Workmesh on the owner device using its Wi-Fi address and port. If you run Vite, start it with `npm.cmd run dev -- --host 0.0.0.0` and use the **Network** address it prints. If you sign in on localhost, enter the reachable address in the invite dialog before copying the link. Workers can open the link directly or paste the full link or its code into the worker console. For a quick test on one computer, open each invite in a separate browser profile so each worker gets its own enrollment.
 
 To package the frontend and API as one application, run `npm.cmd ci` and `npm.cmd run build` in `frontend`, then run `.\mvnw.cmd package` from the repository root. Spring Boot packages `frontend/dist` and serves the app at [http://localhost:8080/](http://localhost:8080/) when you run the resulting JAR. Run `npm.cmd test` in `frontend` to verify decimal aggregation.
 

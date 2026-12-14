@@ -4,6 +4,7 @@ import { Badge, Brand, Empty, ErrorText, Icon, MeshGraphic, Metric, formatDate, 
 
 const WORKER_DEVICE = 'workmesh.device';
 const initialStats = { batches: 0, rows: 0, activity: [] };
+const INVITE_CODE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const stateLabels = {
   starting: ['blue', 'Connecting'], waiting: ['green', 'Online · Waiting'], working: ['green', 'Processing'],
   reconnecting: ['amber', 'Reconnecting'], paused: ['neutral', 'Paused'], error: ['amber', 'Needs attention'],
@@ -118,6 +119,21 @@ export function WorkerApp({ invite }) {
   </div>;
 }
 
+function readInviteCode(value) {
+  const input = value.trim();
+  if (INVITE_CODE.test(input)) return input;
+
+  try {
+    const url = new URL(input);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    const [, query] = url.hash.split('?');
+    const code = new URLSearchParams(query).get('invite') ?? url.searchParams.get('invite');
+    return code && INVITE_CODE.test(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 function JoinForm({ invite, onEnrolled, notice }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState(invite);
@@ -126,10 +142,15 @@ function JoinForm({ invite, onEnrolled, notice }) {
 
   async function enroll(event) {
     event.preventDefault();
+    const inviteCode = readInviteCode(code);
+    if (!inviteCode) {
+      setError('Enter a valid invite code or paste the full invite link.');
+      return;
+    }
     setError('');
     setBusy(true);
     try {
-      const response = await api('/worker-pool/enroll', { method: 'POST', data: { code: code.trim(), name: name.trim() } });
+      const response = await api('/worker-pool/enroll', { method: 'POST', data: { code: inviteCode, name: name.trim() } });
       onEnrolled(response, name.trim());
     } catch (failure) {
       setError(errorMessage(failure));
@@ -142,8 +163,8 @@ function JoinForm({ invite, onEnrolled, notice }) {
     <h2>Join the worker pool</h2><p className="muted">Give this device a name the owner will recognize.</p>
     <form className="form-stack" onSubmit={enroll}>
       <label>Device name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Lab laptop" required maxLength={60} /></label>
-      <label>Invite code<input value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste your one-time invite code"
-        required maxLength={36} spellCheck="false" autoComplete="off" /></label>
+      <label>Invite code or link<input value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste the invite code or full link"
+        required spellCheck={false} autoComplete="off" /></label>
       <ErrorText>{error || notice}</ErrorText>
       <button className="btn primary full" disabled={busy}>{busy ? 'Enrolling…' : 'Enroll device'}<Icon name="arrow" size={17} /></button>
     </form>

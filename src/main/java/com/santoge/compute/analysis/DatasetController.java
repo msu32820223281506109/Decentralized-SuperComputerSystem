@@ -31,18 +31,18 @@ import org.springframework.web.multipart.MultipartFile;
 @ApiResponse(responseCode = "429", description = "Request rate limit reached")
 class DatasetController {
 
-    private final CsvDatasets datasets;
+    private final TabularDatasets datasets;
 
-    DatasetController(CsvDatasets datasets) {
+    DatasetController(TabularDatasets datasets) {
         this.datasets = datasets;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Upload up to five UTF-8 CSVs as one dataset",
-            description = "Upload files with the same column names. Columns may appear in different orders.")
+    @Operation(summary = "Upload up to five tabular files totaling 100 MiB as one dataset",
+            description = "Accepts CSV, TSV, XLS, XLSX, XLSM, and ODS. Imports the first worksheet from each workbook. Files must share column names.")
     @ApiResponse(responseCode = "201", description = "Dataset created", useReturnTypeSchema = true)
-    @ApiResponse(responseCode = "400", description = "Invalid CSV or incompatible headers")
+    @ApiResponse(responseCode = "400", description = "Invalid data file or incompatible headers")
     @ApiResponse(responseCode = "413", description = "Dataset size limit exceeded")
     DatasetResponse upload(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                            @RequestPart("files") List<MultipartFile> files) {

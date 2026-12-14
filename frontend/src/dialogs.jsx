@@ -113,14 +113,40 @@ export function AnalysisDialog({ token, datasets, dataset: initialDataset, onClo
   </Modal>;
 }
 
+function isLocalOnly(url) {
+  const host = url.hostname.replace(/\.$/, '');
+  return host === 'localhost' || host.endsWith('.localhost') || /^127(?:\.\d+){3}$/.test(host)
+    || ['0.0.0.0', '[::1]', '[::]'].includes(host);
+}
+
+function shareAddress(value) {
+  try {
+    const url = new URL(value.trim());
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !isLocalOnly(url)) return url;
+  } catch {
+    // A partial address is expected while the owner types.
+  }
+  return null;
+}
+
+function inviteLink(address, code) {
+  const url = new URL(address);
+  url.hash = `worker?invite=${encodeURIComponent(code)}`;
+  return url.href;
+}
+
 export function InviteDialog({ token, onClose }) {
   const [invite, setInvite] = useState(null);
+  const [networkAddress, setNetworkAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
   const linkInput = useRef(null);
-  const url = new URL(location.href);
-  url.hash = invite ? `worker?invite=${encodeURIComponent(invite.code)}` : 'worker';
+  const currentAddress = new URL(location.href);
+  const localOnly = isLocalOnly(currentAddress);
+  const address = localOnly ? shareAddress(networkAddress) : currentAddress;
+  const shareLink = invite && address ? inviteLink(address, invite.code) : null;
+  const localLink = invite ? inviteLink(currentAddress, invite.code) : null;
 
   async function generate() {
     setBusy(true);
@@ -137,7 +163,7 @@ export function InviteDialog({ token, onClose }) {
 
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(url.href);
+      await navigator.clipboard.writeText(shareLink);
       setCopyMessage('Invite link copied.');
     } catch {
       linkInput.current.select();
@@ -147,15 +173,26 @@ export function InviteDialog({ token, onClose }) {
 
   return <Modal title="Invite a worker" description="Each link can enroll one device and expires in five minutes." onClose={onClose}>
     <div className="form-stack dialog-body">
-      {invite && <><div className="invite-field"><label htmlFor="invite-link">Invite link</label><div className="field-inline">
-        <input id="invite-link" ref={linkInput} readOnly value={url.href} />
-        <button type="button" className="btn secondary" onClick={copyLink}><Icon name="copy" size={17} /> Copy</button></div></div>
-        <p className="muted">Expires at {new Date(invite.expiresAt).toLocaleTimeString()}. Open this link on the device you want to enroll.</p>
-        {copyMessage && <p className="notice" role="status">{copyMessage}</p>}
-      </>}
+      {localOnly && <div className="invite-field">
+        <label htmlFor="invite-network-address">Workmesh network address</label>
+        <input id="invite-network-address" type="url" inputMode="url" autoComplete="off" spellCheck={false}
+          placeholder={`http://192.168.1.10${location.port ? `:${location.port}` : ''}/`} value={networkAddress}
+          aria-describedby="invite-network-hint" onChange={(event) => { setNetworkAddress(event.target.value); setCopyMessage(''); }} />
+        <p className="muted" id="invite-network-hint">Enter the Workmesh address your other device can open on the same Wi-Fi. Localhost only works on this device.</p>
+        {networkAddress.trim() && !address && <p className="muted">Use a full HTTP or HTTPS address with a network host.</p>}
+      </div>}
+      {shareLink && <div className="invite-field">
+        <label htmlFor="invite-link">Invite link</label>
+        <div className="field-inline">
+          <input id="invite-link" ref={linkInput} readOnly value={shareLink} />
+          <button type="button" className="btn secondary" onClick={copyLink}><Icon name="copy" size={17} /> Copy</button>
+        </div>
+      </div>}
+      {invite && <p className="muted">Expires at {new Date(invite.expiresAt).toLocaleTimeString()}.</p>}
+      {copyMessage && <p className="notice" role="status">{copyMessage}</p>}
       <ErrorText>{error}</ErrorText>
       <div className="dialog-actions">
-        {invite && <a className="btn secondary" href={url.href} target="_blank" rel="noreferrer">Open on this device</a>}
+        {localLink && <a className="btn secondary" href={localLink} target="_blank" rel="noreferrer">Open on this device</a>}
         <button className="btn primary" onClick={generate} disabled={busy}><Icon name="link" size={17} />{busy ? 'Generating…' : invite ? 'Generate another' : 'Generate invite'}</button>
       </div>
     </div>

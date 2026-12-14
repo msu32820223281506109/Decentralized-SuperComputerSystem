@@ -23,7 +23,6 @@ function storedSession() {
 export function OwnerApp({ view }) {
   const [session, setSession] = useState(storedSession);
   const [sessionMessage, setSessionMessage] = useState('');
-  const page = navigation.find((item) => item.id === view) ?? navigation[0];
 
   function signIn(auth, username) {
     const next = { ...auth, username };
@@ -38,6 +37,14 @@ export function OwnerApp({ view }) {
     setSession(null);
   }
 
+  if (!session) {
+    return <>
+      <header className="topbar"><Brand /></header>
+      <SignIn onSuccess={signIn} message={sessionMessage} />
+    </>;
+  }
+
+  const page = navigation.find((item) => item.id === view) ?? navigation[0];
   return <div className="app-shell">
     <aside className="sidebar">
       <Brand />
@@ -48,17 +55,16 @@ export function OwnerApp({ view }) {
       </nav>
       <div className="sidebar-bottom">
         <a href="#worker" className="worker-link"><Icon name="monitor" size={19} /> Worker console <Icon name="arrow" size={15} /></a>
-        {session && <button type="button" className="sign-out" onClick={() => signOut()}><Icon name="power" size={17} /> Sign out</button>}
+        <button type="button" className="sign-out" onClick={() => signOut()}><Icon name="power" size={17} /> Sign out</button>
       </div>
     </aside>
     <div className="workspace">
       <header className="topbar">
-        <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{session ? page.label : 'Owner access'}</strong></div>
-        <div className="profile"><span className="avatar"><Icon name={session ? 'mesh' : 'lock'} size={15} /></span>
-          <span>{session ? session.username : 'Owner console'}</span></div>
+        <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={13} /><strong>{page.label}</strong></div>
+        <div className="profile"><span className="avatar"><Icon name="mesh" size={15} /></span>
+          <span>{session.username}</span></div>
       </header>
-      {session ? <Dashboard key={session.accessToken} page={page.id} token={session.accessToken} onExpire={() => signOut(true)} />
-        : <SignIn onSuccess={signIn} message={sessionMessage} />}
+      <Dashboard key={session.accessToken} page={page.id} token={session.accessToken} onExpire={() => signOut(true)} />
     </div>
   </div>;
 }
