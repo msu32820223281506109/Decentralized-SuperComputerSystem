@@ -70,7 +70,7 @@ export function OwnerApp({ view }) {
 }
 
 function SignIn({ onSuccess, message }) {
-  const [username, setUsername] = useState('owner');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -103,8 +103,10 @@ function SignIn({ onSuccess, message }) {
       <p className="muted">Manage datasets, jobs, and connected devices.</p>
       {message && <p className="notice" role="status">{message}</p>}
       <form className="form-stack" onSubmit={submit}>
-        <label>Username<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={128} /></label>
-        <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={128} /></label>
+        <label>Username<input autoComplete="username" placeholder="Enter your username"
+          value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={128} /></label>
+        <label>Password<input type="password" autoComplete="current-password" placeholder="Enter your password"
+          value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={128} /></label>
         <ErrorText>{error}</ErrorText>
         <button className="btn primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" size={17} /></button>
       </form>
