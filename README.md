@@ -71,7 +71,7 @@ For the first worker, use the following request body with its actual lease ID. T
 - The importer reads the first worksheet of each workbook and uses its first nonempty row as the header. It uses stored cell values and cached formula results. Password-protected workbooks require an unencrypted copy for import.
 - `COUNT` counts all rows. `SUM` and `AVERAGE` use a selected value column. Each can optionally group by another column. The browser worker sums signed decimal values with up to 45 integer digits and 12 fractional digits, excluding unnecessary leading and trailing zeros. The server calculates averages from the combined sum and numeric count.
 - Each claim returns up to 200 selected rows per batch. For ungrouped jobs, send one partial with `group` set to `null`. For `COUNT`, send `numericCount` as `0` and `sum` as `"0"`.
-- Uploads, job creation, owner requests, invite exchanges, and worker requests have separate rate limits per minute. A throttled request returns `429` and a `Retry-After` header. The `ANALYSIS_RATE_*` settings in `application.properties` allow tuning.
+- The app rate-limits sign-in, uploads, job creation, other owner requests, worker enrollment, and token renewal. A throttled request returns `429` and a `Retry-After` header. The `ANALYSIS_RATE_*` settings in `application.properties` allow tuning. Batch claims and result submissions are exempt and require an authorized worker token.
 
 ## Verify
 

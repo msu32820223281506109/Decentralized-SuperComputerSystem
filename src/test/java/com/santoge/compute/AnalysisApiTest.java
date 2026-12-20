@@ -107,6 +107,20 @@ class AnalysisApiTest {
     }
 
     @Test
+    void batchClaimsAndSubmissionsContinuePastThePreviousWorkerLimit() throws Exception {
+        String token = enroll("Batch worker").path("accessToken").asString();
+        String job = job(expect(upload("amount\n10\n"), 201), "SUM", "amount", null);
+        JsonNode lease = poolClaim(token).path("claim");
+        List<Part> results = List.of(group(null, 1, 1, "10"));
+
+        for (int request = 0; request < 181; request++) {
+            submit(job, token, lease, results, 204);
+            assertThat(poolClaim(token).path("claim").path("status").asString()).isEqualTo("WAITING");
+        }
+        assertThat(expect(send("GET", job + "/results", owner, null), 200).path("totalRows").asInt()).isEqualTo(1);
+    }
+
+    @Test
     void twoWorkersCombineCsvsWithQuotedFieldsAndDifferentHeaderOrder() throws Exception {
         JsonNode dataset = expect(upload("\uFEFFproduct,amount\r\n\"Desk, oak\",40.00\r\n\"Desk, oak\",20\r\nNotebook,\r\n",
                 "amount,product\r\n90,\"Desk, oak\"\r\ninvalid,Notebook\r\n"), 201);

@@ -24,14 +24,12 @@ final class AnalysisRateLimit extends OncePerRequestFilter {
     private final int uploadLimit;
     private final int jobLimit;
     private final int ownerLimit;
-    private final int workerLimit;
     private final Cache<Key, Window> windows = Caffeine.newBuilder()
             .expireAfterAccess(Duration.ofMinutes(2)).maximumSize(10000).build();
 
-    AnalysisRateLimit(Clock clock, int loginLimit, int inviteLimit, int uploadLimit, int jobLimit,
-                      int ownerLimit, int workerLimit) {
+    AnalysisRateLimit(Clock clock, int loginLimit, int inviteLimit, int uploadLimit, int jobLimit, int ownerLimit) {
         if (Math.min(Math.min(loginLimit, inviteLimit), Math.min(uploadLimit, jobLimit)) < 1
-                || ownerLimit < 1 || workerLimit < 1) {
+                || ownerLimit < 1) {
             throw new IllegalArgumentException("Analysis rate limits must be positive.");
         }
         this.clock = clock;
@@ -40,7 +38,6 @@ final class AnalysisRateLimit extends OncePerRequestFilter {
         this.uploadLimit = uploadLimit;
         this.jobLimit = jobLimit;
         this.ownerLimit = ownerLimit;
-        this.workerLimit = workerLimit;
     }
 
     @Override
@@ -82,11 +79,12 @@ final class AnalysisRateLimit extends OncePerRequestFilter {
         if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken jwt)) {
             return null;
         }
-        String subject = jwt.getToken().getSubject();
         String scope = jwt.getToken().getClaimAsString("scope");
         if ("worker".equals(scope) || AnalysisSecurity.POOL_WORKER_SCOPE.equals(scope)) {
-            return new Bucket(new Key("worker", subject), workerLimit);
+            // Worker tokens authorize only batch claims and result submissions.
+            return null;
         }
+        String subject = jwt.getToken().getSubject();
         if (post && (AnalysisSecurity.API + "/datasets").equals(path)) {
             return new Bucket(new Key("upload", subject), uploadLimit);
         }

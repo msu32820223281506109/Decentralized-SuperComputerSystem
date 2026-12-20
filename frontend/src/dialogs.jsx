@@ -169,13 +169,33 @@ export function InviteDialog({ token, onClose }) {
   }
 
   async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(shareLink);
-      setCopyMessage('Invite link copied.');
-    } catch {
-      linkInput.current.select();
-      setCopyMessage('Link selected. Use your browser’s copy command.');
+    const input = linkInput.current;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareLink);
+        setCopyMessage('Invite link copied.');
+        return;
+      } catch {
+        // Try the copy command while the user gesture is still active.
+      }
     }
+
+    if (!input || linkInput.current !== input) return;
+    const previousFocus = document.activeElement;
+    input.focus({ preventScroll: true });
+    input.select();
+    input.setSelectionRange(0, input.value.length);
+    try {
+      // The Clipboard API is unavailable on ordinary HTTP network addresses.
+      if (document.execCommand?.('copy')) {
+        previousFocus?.focus({ preventScroll: true });
+        setCopyMessage('Invite link copied.');
+        return;
+      }
+    } catch {
+      // Leave the link selected when the browser blocks automatic copying.
+    }
+    setCopyMessage('Link selected. Use your browser’s copy command.');
   }
 
   return <Modal title="Invite a worker" description="Each link can enroll one device and expires in five minutes." onClose={onClose}>

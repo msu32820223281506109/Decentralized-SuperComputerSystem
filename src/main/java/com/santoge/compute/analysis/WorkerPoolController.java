@@ -27,7 +27,6 @@ import org.springframework.web.bind.annotation.RestController;
 @SecurityRequirement(name = AnalysisSecurity.BEARER_SCHEME)
 @ApiResponse(responseCode = "401", description = "Bearer token missing or expired")
 @ApiResponse(responseCode = "403", description = "The token cannot perform this operation")
-@ApiResponse(responseCode = "429", description = "Request rate limit reached")
 class WorkerPoolController {
 
     private final WorkerPoolService pool;
@@ -40,6 +39,7 @@ class WorkerPoolController {
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Create a one-time invite for a device to join the owner's pool")
     @ApiResponse(responseCode = "201", description = "Invite created", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "429", description = "Request rate limit reached")
     PoolInviteResponse invite(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
         return pool.invite(jwt.getSubject());
     }
@@ -47,6 +47,7 @@ class WorkerPoolController {
     @GetMapping
     @Operation(summary = "List enrolled devices and their latest online status")
     @ApiResponse(responseCode = "200", description = "Pool status", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "429", description = "Request rate limit reached")
     PoolStatus status(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
         return pool.status(jwt.getSubject());
     }
@@ -56,6 +57,7 @@ class WorkerPoolController {
     @Operation(summary = "Remove a device from the pool and revoke its access")
     @ApiResponse(responseCode = "204", description = "Device removed")
     @ApiResponse(responseCode = "404", description = "Active device not found in the owner's pool")
+    @ApiResponse(responseCode = "429", description = "Request rate limit reached")
     void disable(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt, @PathVariable UUID workerId) {
         pool.disable(jwt.getSubject(), workerId);
     }

@@ -51,8 +51,7 @@ class AnalysisSecurity {
                                     @Value("${analysis.rate.invite}") int inviteLimit,
                                     @Value("${analysis.rate.upload}") int uploadLimit,
                                     @Value("${analysis.rate.create-job}") int jobLimit,
-                                    @Value("${analysis.rate.owner}") int ownerLimit,
-                                    @Value("${analysis.rate.worker}") int workerLimit) throws Exception {
+                                    @Value("${analysis.rate.owner}") int ownerLimit) throws Exception {
         return http.securityMatcher("/api/**")
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
@@ -68,7 +67,7 @@ class AnalysisSecurity {
                         .anyRequest().hasAuthority("SCOPE_owner"))
                 .oauth2ResourceServer(resource -> resource.jwt(Customizer.withDefaults()))
                 .addFilterAfter(new AnalysisRateLimit(clock, loginLimit, inviteLimit, uploadLimit, jobLimit,
-                        ownerLimit, workerLimit), BearerTokenAuthenticationFilter.class)
+                        ownerLimit), BearerTokenAuthenticationFilter.class)
                 .build();
     }
 

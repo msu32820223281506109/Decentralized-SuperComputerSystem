@@ -29,7 +29,6 @@ import org.springframework.web.server.ResponseStatusException;
 @SecurityRequirement(name = AnalysisSecurity.BEARER_SCHEME)
 @ApiResponse(responseCode = "401", description = "Worker token missing or expired")
 @ApiResponse(responseCode = "403", description = "The token cannot access this job as a worker")
-@ApiResponse(responseCode = "429", description = "Worker request rate limit reached")
 class AnalysisWorkerController {
 
     private final AnalysisService analysis;
