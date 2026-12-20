@@ -2,20 +2,30 @@ package com.santoge.compute;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbookType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -161,6 +171,48 @@ class AnalysisApiTest {
     }
 
     @Test
+    void importsExcelOpenDocumentAndTsvWithMatchingColumnsAndNumericValues() throws Exception {
+        JsonNode dataset = expect(uploadFiles(
+                workbook("modern.xlsx", new XSSFWorkbook()),
+                workbook("legacy.xls", new HSSFWorkbook()),
+                workbook("macros.xlsm", new XSSFWorkbook(XSSFWorkbookType.XLSM)),
+                openDocument(),
+                textFile("sales.tsv", "amount\tproduct\n12.5\tDesk\n")), 201);
+        assertThat(dataset.path("columns").toString()).isEqualTo("[\"product\",\"amount\"]");
+        assertThat(dataset.path("rowCount").asInt()).isEqualTo(6);
+        assertThat(dataset.path("batchCount").asInt()).isEqualTo(5);
+
+        String job = job(dataset, "SUM", "amount", null);
+        String token = worker(job, "Spreadsheet worker");
+        int receivedRows = 0;
+        while (receivedRows < 6) {
+            JsonNode claim = expect(send("POST", job + "/claims", token, null), 200);
+            var batches = claim.path("batches");
+            assertThat(batches.size()).isPositive();
+            for (JsonNode batch : batches) {
+                JsonNode rows = batch.path("rows");
+                assertThat(rows.size()).isPositive();
+                for (JsonNode row : rows) assertThat(row.path("value").asString()).isEqualTo("12.5");
+                expect(send("PUT", job + "/batches/" + batch.path("batchId").asInt() + "/result", token,
+                        Map.of("leaseId", claim.path("leaseId").asString(), "elapsedMillis", 50, "groups",
+                                List.of(group(null, rows.size(), rows.size(), new BigDecimal("12.5")
+                                        .multiply(BigDecimal.valueOf(rows.size())).toPlainString())))), 204);
+                receivedRows += rows.size();
+            }
+        }
+        JsonNode report = expect(send("GET", job + "/results", owner, null), 200);
+        assertThat(report.path("groups").get(0).path("value").asString()).isEqualTo("75");
+    }
+
+    @Test
+    void rollsBackWhenAnExcelFileIsInvalid() throws Exception {
+        int before = expect(send("GET", DATASETS, owner, null), 200).size();
+        expect(uploadFiles(textFile("sales.csv", "product,amount\nDesk,12.5\n"),
+                textFile("damaged.xlsx", "invalid workbook")), 400);
+        assertThat(expect(send("GET", DATASETS, owner, null), 200).size()).isEqualTo(before);
+    }
+
+    @Test
     void enrolledWorkersShareWorkAndPickUpNewJobsWithTheSameTokens() throws Exception {
         JsonNode laptop = enroll("Pool laptop");
         JsonNode phone = enroll("Pool phone");
@@ -187,6 +239,7 @@ class AnalysisApiTest {
         finishSingleRowSum(sumJob, phoneToken, second.path("claim"));
         assertThat(expect(send("GET", sumJob + "/results", owner, null), 200).path("groups").get(0).path("value").asString())
                 .isEqualTo("30.5");
+        expect(send("POST", sumJob + "/cancel", owner, null), 409);
 
         String countJob = job(dataset, "COUNT", null, null);
         JsonNode countClaim = poolClaim(laptopToken);
@@ -233,6 +286,51 @@ class AnalysisApiTest {
         expect(send("POST", POOL + "/claims", renewedToken, null), 403);
     }
 
+    @Test
+    void ownerCanCancelQueuedJobsAndRepeatTheRequestSafely() throws Exception {
+        JsonNode dataset = expect(upload("amount\n10\n"), 201);
+        String job = job(dataset, "SUM", "amount", null);
+        String worker = worker(job, "Job worker");
+        String unusedInvite = expect(send("POST", job + "/invites", owner, null), 201).path("code").asString();
+
+        expect(send("POST", job + "/cancel", null, null), 401);
+        expect(send("POST", job + "/cancel", worker, null), 403);
+        JsonNode cancelled = expect(send("POST", job + "/cancel", owner, null), 200);
+        assertThat(cancelled.path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(cancelled.path("completedBatches").asInt()).isZero();
+        assertThat(cancelled.path("startedAt").isNull()).isTrue();
+        assertThat(expect(send("POST", job + "/cancel", owner, null), 200)).isEqualTo(cancelled);
+        assertThat(expect(send("GET", job, owner, null), 200)).isEqualTo(cancelled);
+        JsonNode claim = expect(send("POST", job + "/claims", worker, null), 200);
+        assertThat(claim.path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(claim.path("batches").size()).isZero();
+        expect(send("POST", job + "/invites", owner, null), 409);
+        expect(send("POST", API + "/worker-sessions", null, Map.of("code", unusedInvite, "name", "Late join")), 409);
+    }
+
+    @Test
+    void cancellingRunningJobRejectsLateWorkAndFreesThePoolForTheNextJob() throws Exception {
+        String token = enroll("Pool worker").path("accessToken").asString();
+        JsonNode dataset = expect(upload("amount\n10\n", "amount\n20\n"), 201);
+        String job = job(dataset, "SUM", "amount", null);
+        finishSingleRowSum(job, token, poolClaim(token).path("claim"));
+        JsonNode inFlight = poolClaim(token).path("claim");
+
+        JsonNode cancelled = expect(send("POST", job + "/cancel", owner, null), 200);
+        assertThat(cancelled.path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(cancelled.path("completedBatches").asInt()).isEqualTo(1);
+        assertThat(cancelled.path("workers").get(0).path("processedRows").asInt()).isEqualTo(1);
+        submit(job, token, inFlight, List.of(group(null, 1, 1, "20")), 409);
+        expect(send("GET", job + "/results", owner, null), 409);
+
+        String nextJob = job(dataset, "COUNT", null, null);
+        JsonNode nextClaim = poolClaim(token);
+        assertThat(JOBS + "/" + nextClaim.path("jobId").asString()).isEqualTo(nextJob);
+        submit(nextJob, token, nextClaim.path("claim"), List.of(group(null, 1, 0, "0")), 204);
+        submit(nextJob, token, poolClaim(token).path("claim"), List.of(group(null, 1, 0, "0")), 204);
+        assertThat(expect(send("GET", nextJob, owner, null), 200).path("status").asString()).isEqualTo("COMPLETED");
+    }
+
     private JsonNode enroll(String name) throws Exception {
         String code = expect(send("POST", POOL + "/invites", owner, null), 201).path("code").asString();
         var request = Map.of("code", code, "name", name);
@@ -277,18 +375,78 @@ class AnalysisApiTest {
     }
 
     private HttpResponse<String> upload(String... files) throws Exception {
+        UploadFile[] data = new UploadFile[files.length];
+        for (int index = 0; index < files.length; index++) data[index] = textFile(index + ".csv", files[index]);
+        return uploadFiles(data);
+    }
+
+    private HttpResponse<String> uploadFiles(UploadFile... files) throws Exception {
         String boundary = UUID.randomUUID().toString();
-        StringBuilder body = new StringBuilder();
-        for (int index = 0; index < files.length; index++) {
-            body.append("--").append(boundary).append("\r\nContent-Disposition: form-data; name=\"files\"; filename=\"")
-                    .append(index).append(".csv\"\r\nContent-Type: text/csv\r\n\r\n").append(files[index]).append("\r\n");
+        var parts = new ArrayList<HttpRequest.BodyPublisher>();
+        for (UploadFile file : files) {
+            parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary
+                    + "\r\nContent-Disposition: form-data; name=\"files\"; filename=\"" + file.name()
+                    + "\"\r\nContent-Type: application/octet-stream\r\n\r\n"));
+            parts.add(HttpRequest.BodyPublishers.ofByteArray(file.bytes()));
+            parts.add(HttpRequest.BodyPublishers.ofString("\r\n"));
         }
-        body.append("--").append(boundary).append("--\r\n");
+        parts.add(HttpRequest.BodyPublishers.ofString("--" + boundary + "--\r\n"));
         HttpRequest request = request(DATASETS, owner)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+                .POST(HttpRequest.BodyPublishers.concat(parts.toArray(HttpRequest.BodyPublisher[]::new))).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
+
+    private static UploadFile textFile(String name, String content) {
+        return new UploadFile(name, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static UploadFile workbook(String name, Workbook workbook) throws Exception {
+        try (workbook; var bytes = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("Sales");
+            var headers = sheet.createRow(0);
+            headers.createCell(0).setCellValue("product");
+            headers.createCell(1).setCellValue("amount");
+            var row = sheet.createRow(1);
+            row.createCell(0).setCellValue("Desk");
+            var currency = workbook.createCellStyle();
+            currency.setDataFormat(workbook.createDataFormat().getFormat("\"$\"0.00"));
+            var amount = row.createCell(1);
+            amount.setCellValue(12.5);
+            amount.setCellStyle(currency);
+            workbook.createSheet("Other information").createRow(0).createCell(0).setCellValue("Ignore this sheet");
+            workbook.write(bytes);
+            return new UploadFile(name, bytes.toByteArray());
+        }
+    }
+
+    private static UploadFile openDocument() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("content.xml"));
+            zip.write("""
+                    <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+                        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+                      <office:body><office:spreadsheet><table:table table:name="Sales">
+                        <table:table-row>
+                          <table:table-cell><text:p>amount</text:p></table:table-cell>
+                          <table:table-cell><text:p>product</text:p></table:table-cell>
+                        </table:table-row>
+                        <table:table-row table:number-rows-repeated="2">
+                          <table:table-cell office:value-type="currency" office:value="12.50"><text:p>$12.50</text:p></table:table-cell>
+                          <table:table-cell><text:p>Desk</text:p></table:table-cell>
+                          <table:table-cell table:number-columns-repeated="1022"/>
+                        </table:table-row>
+                      </table:table></office:spreadsheet></office:body>
+                    </office:document-content>
+                    """.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return new UploadFile("sales.ods", bytes.toByteArray());
+    }
+
+    private record UploadFile(String name, byte[] bytes) {}
 
     private HttpResponse<String> send(String method, String path, String token, Object payload) throws Exception {
         HttpRequest.Builder builder = request(path, token);

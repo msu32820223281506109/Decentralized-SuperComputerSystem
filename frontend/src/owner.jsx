@@ -91,8 +91,8 @@ function SignIn({ onSuccess, message }) {
 
   return <main className="content welcome">
     <section className="welcome-hero">
-      <div><span className="overline"><Icon name="nodes" size={17} /> Distributed CSV analysis</span>
-        <h1>Analyze CSVs<br className="desktop-break" /> across devices.</h1>
+      <div><span className="overline"><Icon name="nodes" size={17} /> Distributed data analysis</span>
+        <h1>Analyze data<br className="desktop-break" /> across devices.</h1>
         <p>Upload a dataset, connect your workers, and watch them process batches together.</p>
         <MeshGraphic />
       </div>
@@ -155,8 +155,8 @@ function Dashboard({ page, token, onExpire }) {
   const pool = data?.pool;
   const datasets = data?.datasets ?? [];
   const titles = {
-    overview: ['Compute overview', 'Run CSV analysis and see what your devices are processing.'],
-    datasets: ['Datasets', 'Browse your recent CSV uploads and start a new analysis from an existing dataset.'],
+    overview: ['Compute overview', 'Run data analysis and see what your devices are processing.'],
+    datasets: ['Datasets', 'Browse your recent uploads and start a new analysis from an existing dataset.'],
     jobs: ['Job history', 'Track progress and open completed reports for your latest 50 jobs.'],
     pool: ['Worker pool', 'Invite devices once and see which ones are available for new jobs.'],
   };
@@ -171,13 +171,13 @@ function Dashboard({ page, token, onExpire }) {
       <section className="pool-banner">
         <div><Badge kind={pool?.onlineWorkers ? 'green' : 'neutral'}>{pool?.onlineWorkers ? 'Pool online' : data ? 'Waiting for workers' : 'Worker pool'}</Badge>
           <h2>Your devices, one worker pool</h2>
-          <p>Enrolled devices automatically pick up CSV batches while their worker console is running.</p>
+          <p>Enrolled devices automatically pick up batches while their worker console is running.</p>
           <button className="btn secondary" onClick={invite}><Icon name="link" size={16} /> Invite a device <Icon name="arrow" size={15} /></button>
         </div><MeshGraphic online={pool?.onlineWorkers} />
       </section>
       <div className="metrics">
         <Metric icon="monitor" label="Workers online" value={pool?.onlineWorkers} note={pool ? `${pool.workers.length} enrolled` : 'Loading pool'} />
-        <Metric icon="activity" label="Open jobs" tone="blue" value={data && jobs.filter(({ status }) => status !== 'COMPLETED').length} note="Queued or running in recent jobs" />
+        <Metric icon="activity" label="Open jobs" tone="blue" value={data && jobs.filter(({ status }) => status === 'QUEUED' || status === 'RUNNING').length} note="Queued or running in recent jobs" />
         <Metric icon="check" label="Completed jobs" tone="violet" value={data && jobs.filter(({ status }) => status === 'COMPLETED').length} note="In the latest 50 jobs" />
       </div>
       <div className="overview-grid">
@@ -191,7 +191,7 @@ function Dashboard({ page, token, onExpire }) {
     {modal?.kind === 'analysis' && <AnalysisDialog token={token} datasets={datasets} dataset={modal.dataset}
       onClose={close} onUpload={reload} onCreated={(job) => { reload(); openJob(job); }} />}
     {modal?.kind === 'invite' && <InviteDialog token={token} onClose={close} />}
-    {modal?.kind === 'job' && <JobDialog token={token} job={modal.job} onClose={close} />}
+    {modal?.kind === 'job' && <JobDialog token={token} job={modal.job} onClose={close} onCancelled={reload} />}
     {modal?.kind === 'remove' && <RemoveDialog token={token} worker={modal.worker} onClose={close}
       onRemoved={() => { reload(); close(); }} />}
   </main>;
@@ -203,14 +203,14 @@ function PanelHeading({ title, description, children }) {
 
 function JobsPanel({ jobs, loaded, openJob, recent }) {
   return <section className="panel">
-    <PanelHeading title={recent ? 'Recent jobs' : 'Analysis jobs'} description="CSV processing and results">
+    <PanelHeading title={recent ? 'Recent jobs' : 'Analysis jobs'} description="Processing and results">
       {recent && <a className="text-link" href="#jobs">View history <Icon name="arrow" size={15} /></a>}
     </PanelHeading>
     {jobs.length ? <div className="table-scroll"><table><thead><tr><th>Job</th><th>Status</th><th>Batches</th><th><span className="sr-only">Open</span></th></tr></thead>
       <tbody>{jobs.map((job) => <tr key={job.id}><td><strong>{operationName[job.operation]} analysis</strong><small>#{job.id.slice(0, 8)} · {formatDate(job.createdAt)}</small></td>
         <td><JobBadge status={job.status} /></td><td className="numeric">{numbers.format(job.completedBatches)} / {numbers.format(job.totalBatches)}</td>
         <td><button className="btn icon-btn" aria-label={`Open ${operationName[job.operation]} job ${job.id.slice(0, 8)}`} onClick={() => openJob(job)}><Icon name="chevron" size={17} /></button></td></tr>)}</tbody>
-    </table></div> : <Empty icon="chart" title={loaded ? 'No analysis jobs yet' : 'Loading jobs…'} description={loaded ? 'Start a new analysis to send CSV batches to your worker pool.' : ''} />}
+    </table></div> : <Empty icon="chart" title={loaded ? 'No analysis jobs yet' : 'Loading jobs…'} description={loaded ? 'Start a new analysis to send batches to your worker pool.' : ''} />}
   </section>;
 }
 
@@ -236,6 +236,6 @@ function DatasetsPanel({ datasets, loaded, analyze }) {
       <tbody>{datasets.map((dataset) => <tr key={dataset.id}><td><strong>Dataset #{dataset.id.slice(0, 8)}</strong><small>{formatDate(dataset.createdAt)}</small></td>
         <td>{dataset.fileCount}</td><td className="numeric">{numbers.format(dataset.rowCount)}</td><td title={dataset.columns.join(', ')}>{dataset.columns.length}</td>
         <td><button className="btn secondary mini" onClick={() => analyze(dataset)}>Analyze</button></td></tr>)}</tbody>
-    </table></div> : <Empty icon="files" title={loaded ? 'No datasets uploaded' : 'Loading datasets…'} description={loaded ? 'Choose one or more CSV files when you start a new analysis.' : ''} />}
+    </table></div> : <Empty icon="files" title={loaded ? 'No datasets uploaded' : 'Loading datasets…'} description={loaded ? 'Choose one or more data files when you start a new analysis.' : ''} />}
   </section>;
 }

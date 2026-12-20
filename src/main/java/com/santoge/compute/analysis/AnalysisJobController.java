@@ -71,10 +71,19 @@ class AnalysisJobController {
         return analysis.job(jwt.getSubject(), jobId);
     }
 
+    @PostMapping("/{jobId}/cancel")
+    @Operation(summary = "Cancel a queued or running job")
+    @ApiResponse(responseCode = "200", description = "Cancelled job and its recorded progress", useReturnTypeSchema = true)
+    @ApiResponse(responseCode = "409", description = "The job is already complete")
+    JobResponse cancel(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+                       @PathVariable UUID jobId) {
+        return analysis.cancel(jwt.getSubject(), jobId);
+    }
+
     @GetMapping("/{jobId}/results")
     @Operation(summary = "Read the combined report for a completed job")
     @ApiResponse(responseCode = "200", description = "Combined results", useReturnTypeSchema = true)
-    @ApiResponse(responseCode = "409", description = "The job still has unfinished batches")
+    @ApiResponse(responseCode = "409", description = "The job was cancelled or still has unfinished batches")
     AnalysisResults results(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                             @PathVariable UUID jobId) {
         return analysis.results(jwt.getSubject(), jobId);
@@ -84,7 +93,7 @@ class AnalysisJobController {
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Create a single-use invite that expires in five minutes")
     @ApiResponse(responseCode = "201", description = "Worker invite created", useReturnTypeSchema = true)
-    @ApiResponse(responseCode = "409", description = "The job is already complete")
+    @ApiResponse(responseCode = "409", description = "The job is already complete or cancelled")
     InviteResponse invite(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                           @PathVariable UUID jobId) {
         return analysis.invite(jwt.getSubject(), jobId);

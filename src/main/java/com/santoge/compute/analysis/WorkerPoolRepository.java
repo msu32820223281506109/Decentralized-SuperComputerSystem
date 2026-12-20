@@ -77,10 +77,11 @@ class WorkerPoolRepository {
     Optional<String> activeJob(String poolWorker, long now) {
         return queries.sql("""
                 SELECT membership.job_id FROM analysis_pool_job_workers membership
+                JOIN analysis_jobs job ON job.id = membership.job_id
                 JOIN analysis_batches batch ON batch.job_id = membership.job_id
                     AND batch.worker_id = membership.job_worker_id
                 WHERE membership.pool_worker_id = :worker AND batch.lease_until > :now
-                    AND batch.result_json IS NULL
+                    AND batch.result_json IS NULL AND job.finished_at IS NULL
                 ORDER BY batch.lease_until, membership.job_id LIMIT 1
                 """).param("worker", poolWorker).param("now", now).query(String.class).optional();
     }

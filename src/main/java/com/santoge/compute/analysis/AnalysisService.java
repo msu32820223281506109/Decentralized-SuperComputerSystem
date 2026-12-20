@@ -57,13 +57,13 @@ class AnalysisService {
     private static final int TARGET_CLAIM_MILLIS = 300;
 
     private final AnalysisRepository repository;
-    private final CsvDatasets datasets;
+    private final TabularDatasets datasets;
     private final AnalysisTokens tokens;
     private final ObjectMapper json;
     private final Clock clock;
     private final long leaseMillis;
 
-    AnalysisService(AnalysisRepository repository, CsvDatasets datasets, AnalysisTokens tokens,
+    AnalysisService(AnalysisRepository repository, TabularDatasets datasets, AnalysisTokens tokens,
                     ObjectMapper json, Clock clock, @Value("${analysis.lease-seconds}") int leaseSeconds) {
         if (leaseSeconds < 1) {
             throw new IllegalArgumentException("The analysis lease must be at least one second.");
@@ -103,6 +103,17 @@ class AnalysisService {
                 instant(job.finishedAt()), repository.workers(job.id()));
     }
 
+    @Transactional
+    public JobResponse cancel(String owner, UUID jobId) {
+        Job job = lockOwnerJob(owner, jobId);
+        if (job.finishedAt() == null) {
+            repository.cancelJob(job.id(), clock.millis());
+        } else if (!job.cancelled()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The job is already complete.");
+        }
+        return job(owner, jobId);
+    }
+
     List<JobSummary> jobs(String owner, int limit) {
         return repository.ownerJobs(owner, limit).stream()
                 .map(job -> new JobSummary(UUID.fromString(job.id()), UUID.fromString(job.datasetId()), job.operation(),
@@ -113,13 +124,15 @@ class AnalysisService {
 
     private static JobStatus status(Job job) {
         if (job.finishedAt() != null) {
-            return JobStatus.COMPLETED;
+            return job.cancelled() ? JobStatus.CANCELLED : JobStatus.COMPLETED;
         }
         return job.startedAt() == null ? JobStatus.QUEUED : JobStatus.RUNNING;
     }
 
-    InviteResponse invite(String owner, UUID jobId) {
-        Job job = ownerJob(owner, jobId);
+    @Transactional
+    public InviteResponse invite(String owner, UUID jobId) {
+        Job job = lockOwnerJob(owner, jobId);
+        requireNotCancelled(job);
         if (job.finishedAt() != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The job is already complete.");
         }
@@ -139,6 +152,7 @@ class AnalysisService {
         }
         UUID workerId = UUID.randomUUID();
         UUID jobId = UUID.fromString(invite.jobId());
+        requireNotCancelled(lockJob(jobId));
         repository.createWorker(code, invite.jobId(), workerId.toString(), request.name().strip(), now);
         TokenResponse token = tokens.worker(workerId, jobId);
         return new WorkerSessionResponse(workerId, jobId, token.accessToken(), token.tokenType(), token.expiresAt());
@@ -151,7 +165,8 @@ class AnalysisService {
 
     ClaimResponse claimLockedJob(Job job, String worker) {
         if (job.finishedAt() != null) {
-            return new ClaimResponse(ClaimStatus.COMPLETED, null, null, job.operation(), List.of());
+            ClaimStatus status = job.cancelled() ? ClaimStatus.CANCELLED : ClaimStatus.COMPLETED;
+            return new ClaimResponse(status, null, null, job.operation(), List.of());
         }
         long now = clock.millis();
         List<Batch> active = repository.activeBatches(job.id(), worker, now);
@@ -172,6 +187,7 @@ class AnalysisService {
     @Transactional
     public void submit(UUID jobId, int batchId, String worker, SubmitResultRequest request) {
         Job job = lockJob(jobId);
+        requireNotCancelled(job);
         Batch batch = repository.lockBatch(job.id(), batchId).orElseThrow(() -> notFound("Batch not found."));
         long now = clock.millis();
         if (!worker.equals(batch.workerId()) || !request.leaseId().toString().equals(batch.leaseId())) {
@@ -193,6 +209,7 @@ class AnalysisService {
     @Transactional(readOnly = true)
     public AnalysisResults results(String owner, UUID jobId) {
         Job job = ownerJob(owner, jobId);
+        requireNotCancelled(job);
         if (job.finishedAt() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Results are available when all batches complete.");
         }
@@ -274,6 +291,16 @@ class AnalysisService {
 
     private Job lockJob(UUID id) {
         return repository.lockJob(id.toString()).orElseThrow(() -> notFound("Job not found."));
+    }
+
+    private Job lockOwnerJob(String owner, UUID id) {
+        return repository.lockOwnerJob(id.toString(), owner).orElseThrow(() -> notFound("Job not found."));
+    }
+
+    private static void requireNotCancelled(Job job) {
+        if (job.cancelled()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The job was cancelled.");
+        }
     }
 
     private static Instant instant(Long time) {

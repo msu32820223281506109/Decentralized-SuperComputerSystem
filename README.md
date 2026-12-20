@@ -1,6 +1,6 @@
 # Distributed Compute
 
-The Spring Boot API distributes CSV analysis across a pool of devices. Upload files as a dataset and create a job. Enrolled workers automatically claim available batches from the owner's jobs. Spring Boot stores the parsed rows, reassigns expired work, and combines the results.
+The Spring Boot API distributes tabular data analysis across a pool of devices. Upload files as a dataset and create a job. Enrolled workers automatically claim available batches from the owner's jobs. Spring Boot stores the parsed rows, reassigns expired work, and combines the results.
 
 ## Configure the owner login
 
@@ -8,7 +8,7 @@ Spring Boot reads `.env` from the repository root. If the file is missing, run `
 
 Git ignores `.env`. Spring Boot also accepts the same settings as environment variables, which take precedence over `.env`.
 
-## Run the CSV API against MySQL
+## Run the analysis API against MySQL
 
 Create the `santogeanalysis` database and a `santoge_app` account with access to it. Start the backend from the repository root in PowerShell with JDK 17 or newer.
 
@@ -33,7 +33,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [Workmesh](http://localhost:5173/). Sign in with the analysis owner account. Choose **New analysis** to upload up to five matching CSVs, or reuse an existing dataset. Select Count, Sum, or Average, then start the job. Open **Worker pool** to create a one-time invite for each device. A device automatically claims batches while its worker console is open. Open a job from **Job history** to see its progress, per-device contributions, and combined results.
+Open [Workmesh](http://localhost:5173/). Sign in with the analysis owner account. Choose **New analysis** to upload data files or reuse an existing dataset. Select Count, Sum, or Average, then start the job. Open **Worker pool** to create a one-time invite for each device. A device automatically claims batches while its worker console is open. Open a job from **Job history** to see its progress, per-device contributions, and combined results.
 
 To try with two devices on the same network, open Workmesh on the owner device using its Wi-Fi address and port. If you run Vite, start it with `npm.cmd run dev -- --host 0.0.0.0` and use the **Network** address it prints. If you sign in on localhost, enter the reachable address in the invite dialog before copying the link. Workers can open the link directly or paste the full link or its code into the worker console. For a quick test on one computer, open each invite in a separate browser profile so each worker gets its own enrollment.
 
@@ -61,12 +61,14 @@ For the first worker, use the following request body with its actual lease ID. T
 }
 ```
 
-### CSV and worker contract
+### Dataset and worker contract
 
 - A pool worker calls `POST /worker-pool/claims` without specifying a job. It receives its unfinished assignment or a batch from the oldest job with available work in its owner's queue. A `WAITING` response means it can poll again after a short delay.
+- Owners can cancel a queued or running job from its details or with `POST /jobs/{jobId}/cancel`. Workers can then pick up other jobs. Workmesh keeps the dataset and any progress it already recorded.
 - Claims and accepted results update the last-seen time. `GET /worker-pool` reports a device online for 45 seconds after its latest check-in, configurable with `ANALYSIS_POOL_ONLINE_SECONDS`.
 - When a pool token expires, send the device's `renewalKey` to `POST /worker-pool/sessions` to receive a fresh token. The owner can revoke a device with `DELETE /worker-pool/workers/{workerId}`. Its unfinished batches become available when their leases expire.
-- Upload up to five UTF-8 CSV files totaling 10 MiB and 100,000 rows. Files must share column names and may put the columns in a different order. Upload failure rolls back the dataset.
+- Upload up to five files totaling 100 MiB and 1,000,000 data rows per dataset. Supported formats are UTF-8 CSV and TSV, Excel XLS, XLSX and XLSM, and OpenDocument ODS. Files may use different formats and column orders if their headers match. Upload failure rolls back the dataset.
+- The importer reads the first worksheet of each workbook and uses its first nonempty row as the header. It uses stored cell values and cached formula results. Password-protected workbooks require an unencrypted copy for import.
 - `COUNT` counts all rows. `SUM` and `AVERAGE` use a selected value column. Each can optionally group by another column. The browser worker sums signed decimal values with up to 45 integer digits and 12 fractional digits, excluding unnecessary leading and trailing zeros. The server calculates averages from the combined sum and numeric count.
 - Each claim returns up to 200 selected rows per batch. For ungrouped jobs, send one partial with `group` set to `null`. For `COUNT`, send `numericCount` as `0` and `sum` as `"0"`.
 - Uploads, job creation, owner requests, invite exchanges, and worker requests have separate rate limits per minute. A throttled request returns `429` and a `Retry-After` header. The `ANALYSIS_RATE_*` settings in `application.properties` allow tuning.
@@ -77,4 +79,4 @@ For the first worker, use the following request body with its actual lease ID. T
 .\mvnw.cmd test
 ```
 
-The integration tests start the API on a random port with H2. They cover Swagger, Bearer expiry, rate limiting, CSV parsing, grouped results, concurrent claims, worker recovery, device renewal, and revocation.
+The integration tests start the API on a random port with H2. They cover Swagger, Bearer expiry, rate limiting, CSV parsing, mixed spreadsheet and TSV uploads, invalid upload rollback, grouped results, concurrent claims, worker recovery, device renewal, and revocation.

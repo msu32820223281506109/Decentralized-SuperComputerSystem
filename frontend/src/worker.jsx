@@ -91,7 +91,7 @@ export function WorkerApp({ invite }) {
     <main className="worker-content">
       {!device ? <div className="worker-join">
         <section className="join-hero"><div><span className="overline"><Icon name="monitor" size={18} /> Worker console</span>
-          <h1>Connect this device</h1><p>Enroll once and leave this console open to help process CSV analysis batches.</p></div><MeshGraphic /></section>
+          <h1>Connect this device</h1><p>Enroll once and leave this console open to help process analysis batches.</p></div><MeshGraphic /></section>
         <JoinForm key={invite} invite={invite} onEnrolled={enrolled} notice={message} />
       </div> : <>
         <header className="page-heading"><div><h1>Worker console</h1><p>Keep this page open to claim available batches.</p></div>

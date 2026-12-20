@@ -14,7 +14,7 @@ export async function api(path, { method = 'GET', token, data, signal } = {}) {
   const form = data instanceof FormData;
   if (data !== undefined && !form) headers['Content-Type'] = 'application/json';
 
-  const timeout = AbortSignal.timeout(data instanceof FormData ? 90_000 : 15_000);
+  const timeout = AbortSignal.timeout(form ? 300_000 : 15_000);
   const response = await fetch(`${API}${path}`, {
     method,
     headers,

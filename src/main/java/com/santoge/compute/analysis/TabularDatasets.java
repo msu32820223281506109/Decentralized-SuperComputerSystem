@@ -50,7 +50,8 @@ class TabularDatasets {
                 TabularFiles.read(files.get(fileIndex), dataset::accept);
                 dataset.finishFile();
             } catch (IOException | UncheckedIOException invalidFile) {
-                throw badRequest("Could not read file " + (fileIndex + 1) + ". " + invalidFile.getMessage());
+                throw badRequest("Could not read file " + (fileIndex + 1)
+                        + ". Use UTF-8 for CSV and TSV, or an unencrypted Excel or ODS workbook.");
             }
         }
         return dataset.finish();

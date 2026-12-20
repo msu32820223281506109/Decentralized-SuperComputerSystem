@@ -27,11 +27,11 @@ public final class AnalysisApi {
     }
 
     public enum JobStatus {
-        QUEUED, RUNNING, COMPLETED
+        QUEUED, RUNNING, COMPLETED, CANCELLED
     }
 
     public enum ClaimStatus {
-        WORK, WAITING, COMPLETED
+        WORK, WAITING, COMPLETED, CANCELLED
     }
 
     public record LoginRequest(@NotBlank @Size(max = 128) String username,

@@ -44,7 +44,10 @@ export function Badge({ kind = 'neutral', children }) {
 }
 
 export function JobBadge({ status }) {
-  const states = { QUEUED: ['amber', 'Queued'], RUNNING: ['blue', 'Running'], COMPLETED: ['green', 'Completed'] };
+  const states = {
+    QUEUED: ['amber', 'Queued'], RUNNING: ['blue', 'Running'], COMPLETED: ['green', 'Completed'],
+    CANCELLED: ['neutral', 'Cancelled'],
+  };
   const [kind, label] = states[status];
   return <Badge kind={kind}>{label}</Badge>;
 }

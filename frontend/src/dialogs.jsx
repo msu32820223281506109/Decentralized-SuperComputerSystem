@@ -2,7 +2,8 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { api, errorMessage } from './api.js';
 import { ErrorText, Icon, JobBadge, Modal, numbers, operationName } from './ui.jsx';
 
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const FILE_EXTENSIONS = ['csv', 'tsv', 'xls', 'xlsx', 'xlsm', 'ods'];
 const fileKey = (file) => `${file.name}:${file.size}:${file.lastModified}`;
 
 function SelectField({ label, children, ...props }) {
@@ -23,9 +24,12 @@ export function AnalysisDialog({ token, datasets, dataset: initialDataset, onClo
 
   function addFiles(incoming) {
     const selected = [...new Map([...files, ...incoming].map((file) => [fileKey(file), file])).values()];
-    if (selected.some((file) => !/\.csv$/i.test(file.name))) { setError('Choose CSV files with a .csv extension.'); return; }
+    if (selected.some((file) => !FILE_EXTENSIONS.includes(file.name.split('.').pop().toLowerCase()) || !file.name.includes('.'))) {
+      setError('Choose CSV, TSV, XLS, XLSX, XLSM, or ODS files.');
+      return;
+    }
     if (selected.length > 5 || selected.reduce((size, file) => size + file.size, 0) > MAX_UPLOAD_BYTES) {
-      setError('Choose up to five CSV files totaling 10 MB or less.');
+      setError('Choose up to five data files totaling 100 MiB or less.');
       return;
     }
     setFiles(selected);
@@ -72,7 +76,7 @@ export function AnalysisDialog({ token, datasets, dataset: initialDataset, onClo
     }
   }
 
-  return <Modal title="New analysis" description={dataset ? 'Choose how the worker pool should analyze these rows.' : 'Upload CSVs together or reuse a recent dataset.'} onClose={onClose}>
+  return <Modal title="New analysis" description={dataset ? 'Choose how the worker pool should analyze these rows.' : 'Upload data files together or reuse a recent dataset.'} onClose={onClose}>
     {dataset ? <form className="form-stack dialog-body" onSubmit={start}>
       <div className="selected-dataset"><Icon name="file" /><div><strong>Dataset #{dataset.id.slice(0, 8)}</strong>
         <small>{numbers.format(dataset.rowCount)} rows · {dataset.fileCount} {dataset.fileCount === 1 ? 'file' : 'files'}</small></div>
@@ -97,9 +101,12 @@ export function AnalysisDialog({ token, datasets, dataset: initialDataset, onClo
         onDragLeave={() => setDragging(false)} onDrop={(event) => {
           event.preventDefault(); setDragging(false); if (!busy) addFiles(event.dataTransfer.files);
         }}>
-        <input className="sr-only" type="file" accept=".csv,text/csv" multiple aria-label="Choose CSV files" disabled={busy}
+        <input className="sr-only" type="file" accept={FILE_EXTENSIONS.map((extension) => `.${extension}`).join(',')}
+          multiple aria-label="Choose data files" disabled={busy}
           onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} />
-        <Icon name="upload" size={24} /><strong>Choose CSV files or drop them here</strong><span>Up to five files, 10 MB total. Use the same columns in each file.</span>
+        <Icon name="upload" size={24} /><strong>Choose data files or drop them here</strong>
+        <span>CSV, TSV, Excel, or ODS. Up to five files and 100 MiB total.</span>
+        <span>Workbooks use the first worksheet. Use matching column names in every file.</span>
       </label>
       {!!files.length && <ul className="selected-files">{files.map((file) => <li key={fileKey(file)}><Icon name="file" size={17} /><span>{file.name}</span>
         <button type="button" className="btn icon-btn" disabled={busy} aria-label={`Remove ${file.name}`}
@@ -199,12 +206,18 @@ export function InviteDialog({ token, onClose }) {
   </Modal>;
 }
 
-export function JobDialog({ token, job, onClose }) {
+export function JobDialog({ token, job, onClose, onCancelled }) {
   const [progress, setProgress] = useState(job);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const cancelled = progress.status === 'CANCELLED';
+  const canCancel = progress.status === 'QUEUED' || progress.status === 'RUNNING';
 
   useEffect(() => {
+    if (cancelled || cancelling) return;
     const controller = new AbortController();
     const options = { token, signal: controller.signal };
     let timer;
@@ -212,13 +225,14 @@ export function JobDialog({ token, job, onClose }) {
       let delay = 4000;
       try {
         const next = await api(`/jobs/${job.id}`, options);
+        if (controller.signal.aborted) return;
         setProgress(next);
+        setError('');
+        if (next.status === 'CANCELLED') return;
         if (next.status === 'COMPLETED') {
           setResult(await api(`/jobs/${job.id}/results`, options));
-          setError('');
           return;
         }
-        setError('');
       } catch (failure) {
         if (controller.signal.aborted) return;
         setError(errorMessage(failure));
@@ -229,7 +243,21 @@ export function JobDialog({ token, job, onClose }) {
     }
     read();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [job.id, token]);
+  }, [job.id, token, cancelled, cancelling]);
+
+  async function cancelJob() {
+    setCancelling(true);
+    setCancelError('');
+    try {
+      setProgress(await api(`/jobs/${job.id}/cancel`, { method: 'POST', token }));
+      setError('');
+      onCancelled();
+    } catch (failure) {
+      setCancelError(errorMessage(failure));
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   const percent = progress.totalBatches ? Math.round(100 * progress.completedBatches / progress.totalBatches) : 0;
   return <Modal wide title={`${operationName[job.operation]} analysis`} description={`Job #${job.id.slice(0, 8)}`} onClose={onClose}>
@@ -244,6 +272,7 @@ export function JobDialog({ token, job, onClose }) {
           <span>{completedBatches} {completedBatches === 1 ? 'batch' : 'batches'} · {numbers.format(processedRows)} rows</span></li>)}
       </ul></section>}
       {progress.status === 'QUEUED' && <p className="notice">Waiting for an enrolled worker to claim the first batch.</p>}
+      {cancelled && <p className="notice" role="status">Job cancelled. You can start a new analysis using the same dataset.</p>}
       {result && <section><h3>Combined results</h3><div className="table-scroll report-table"><table><thead><tr><th>Group</th><th>Rows</th><th>{operationName[result.operation]}</th></tr></thead>
         <tbody>{result.groups.map((group) => <tr key={group.group === null ? 'all' : `group:${group.group}`}>
           <td>{group.group === null ? 'All rows' : group.group || '(empty)'}</td><td>{numbers.format(group.rowCount)}</td><td className="numeric">{group.value ?? '—'}</td>
@@ -251,6 +280,22 @@ export function JobDialog({ token, job, onClose }) {
         {result.skippedNumericRows > 0 && <p className="muted">{numbers.format(result.skippedNumericRows)} rows had no supported numeric value.</p>}
       </section>}
       <ErrorText>{error}</ErrorText>
+      <ErrorText>{cancelError}</ErrorText>
+      {canCancel && (confirmCancel ? <section className="cancel-job" aria-label="Confirm job cancellation">
+        <h3>Cancel this job?</h3>
+        <p className="muted">Workers will move on to other jobs. You can reuse the dataset in a new analysis.</p>
+        <div className="dialog-actions">
+          <button type="button" className="btn secondary" disabled={cancelling} onClick={() => {
+            setConfirmCancel(false);
+            setCancelError('');
+          }}>Keep job</button>
+          <button type="button" className="btn danger" disabled={cancelling} onClick={cancelJob}>
+            {cancelling ? 'Cancelling…' : 'Confirm cancellation'}
+          </button>
+        </div>
+      </section> : <div className="dialog-actions">
+        <button type="button" className="btn danger" onClick={() => setConfirmCancel(true)}>Cancel job</button>
+      </div>)}
     </div>
   </Modal>;
 }

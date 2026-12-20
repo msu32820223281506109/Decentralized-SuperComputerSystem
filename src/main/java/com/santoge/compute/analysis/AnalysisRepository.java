@@ -111,6 +111,15 @@ class AnalysisRepository {
                 .param("id", id).query(JOB).optional();
     }
 
+    Optional<Job> lockOwnerJob(String id, String owner) {
+        return queries.sql("SELECT * FROM analysis_jobs WHERE id = :id AND owner_id = :owner FOR UPDATE")
+                .param("id", id).param("owner", owner).query(JOB).optional();
+    }
+
+    void cancelJob(String id, long now) {
+        jdbc.update("UPDATE analysis_jobs SET finished_at = ? WHERE id = ? AND finished_at IS NULL", now, id);
+    }
+
     void insertInvite(String code, String id, long expiresAt) {
         jdbc.update("INSERT INTO analysis_worker_invites (code, job_id, expires_at) VALUES (?, ?, ?)",
                 code, id, expiresAt);
@@ -210,6 +219,10 @@ class AnalysisRepository {
     record Job(String id, String datasetId, Operation operation, String valueColumn, String groupBy,
                SchedulingMode mode, int rowCount, int batchCount, int completedBatches, int processedRows,
                int reassignments, long createdAt, Long startedAt, Long finishedAt) {
+        boolean cancelled() {
+            // A job ends early only when its owner cancels it.
+            return finishedAt != null && completedBatches < batchCount;
+        }
     }
 
     record Invite(String jobId, long expiresAt, Long usedAt) {
